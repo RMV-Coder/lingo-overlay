@@ -4,6 +4,13 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class VocabularyTest {
+    @Test fun spokenAliasOnlyMatchesExactWords() {
+        val terms = Vocabulary("Jho = Fiona")
+        assertEquals("Piona", terms.correct("Piona"))
+        assertEquals("Jho", terms.correct("Fiona"))
+        assertEquals("short", Vocabulary("x".repeat(55) + " = short").correct("short"))
+    }
+
     @Test fun filipinoSoundPairsContributeHalfTheScore() {
         // One spelling change in five letters, with an identical sound key.
         assertEquals(0.90, matchScore("piona", "fiona"), 0.00001)

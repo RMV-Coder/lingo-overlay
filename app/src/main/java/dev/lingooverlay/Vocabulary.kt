@@ -28,18 +28,23 @@ internal fun matchScore(a: String, b: String) =
 
 /** An optional local spelling dictionary. Each entry can include an explicit heard form. */
 class Vocabulary(input: String) {
-    private data class Term(val preferred: String, val key: String)
+    private data class Term(val preferred: String, val key: String, val alias: Boolean)
     private val groups = input.take(1500).split(',', '\n').take(40).flatMap { entry ->
         val forms = entry.split('=', limit = 2).map { it.trim() }
-        if (forms.first().isEmpty()) emptyList() else forms.filter { it.length in 1..50 }.map {
-            Term(forms.first(), it.lowercase())
+        if (forms.first().length !in 1..50) emptyList() else forms.mapIndexedNotNull { i, form ->
+            if (form.length !in 1..50) null else Term(forms.first(), form.lowercase(), i > 0)
         }
+    }.groupBy { it.key }.values.flatMap { entries ->
+        // A spelling assigned to two names cannot be a reliable fuzzy candidate.
+        if (entries.map { it.preferred }.distinct().size > 1) entries.map { it.copy(alias = true) }
+        else entries
     }.groupBy { word.findAll(it.key).count() }.filterKeys { it in 1..5 }.toSortedMap(reverseOrder())
 
     private fun best(heard: String, terms: List<Term>): String? {
         val scores = terms.mapNotNull { term ->
             val score = when {
                 heard == term.key -> 1.0
+                term.alias -> return@mapNotNull null
                 minOf(heard.length, term.key.length) < 5 -> return@mapNotNull null
                 kotlin.math.abs(heard.length - term.key.length) > 2 -> return@mapNotNull null
                 else -> matchScore(heard, term.key)
