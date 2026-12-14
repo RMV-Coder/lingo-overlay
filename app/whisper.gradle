@@ -1,0 +1,83 @@
+// Fetch only when preparing the build. The installed app has no networking code.
+def revision = '96ec4d9823e9d0211944172da35f9f29134af990' // whisper.cpp v1.9.6
+def cache = rootProject.file('.external')
+def source = new File(cache, "whisper.cpp-$revision")
+def model = new File(cache, 'ggml-base-q5_1.bin')
+
+def fetch = { File file, String url, String expected ->
+    if (!file.isFile()) {
+        file.parentFile.mkdirs()
+        def tmp = new File(file.parentFile, file.name + '.part')
+        new URL(url).withInputStream { input -> tmp.withOutputStream { out -> out << input } }
+        java.nio.file.Files.move(tmp.toPath(), file.toPath())
+    }
+    def digest = java.security.MessageDigest.getInstance('SHA-256')
+    file.eachByte(65536) { bytes, count -> digest.update(bytes, 0, count) }
+    if (digest.digest().encodeHex().toString() != expected)
+        throw new GradleException("Unexpected SHA-256 for $file. Remove it and retry.")
+}
+
+def prepare = tasks.register('prepareWhisper') {
+    doLast {
+        def archive = new File(cache, 'whisper.tar.gz')
+        fetch(archive, "https://codeload.github.com/ggml-org/whisper.cpp/tar.gz/$revision",
+              '4d46e659151f31535b3947e322a58b0c604d3cbe93dfb284294e989a19d25ad7')
+        fetch(model, "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/$model.name",
+              '422f1ae452ade6f30a004d7e5c6a43195e4433bc370bf23fac9cc591f01a8898')
+        if (!new File(source, '.ready').exists()) {
+            copy { from tarTree(resources.gzip(archive)); into cache }
+            new File(source, '.ready').createNewFile()
+        }
+    }
+}
+
+def assets = tasks.register('bundleWhisper', Sync) {
+    dependsOn prepare
+    from model
+    into layout.buildDirectory.dir('generated/model')
+}
+def sample = tasks.register('testSpeech', Sync) {
+    dependsOn prepare
+    from new File(source, 'samples/jfk.wav')
+    into layout.buildDirectory.dir('generated/sample')
+}
+android.sourceSets.main.assets.srcDir(assets)
+android.sourceSets.androidTest.assets.srcDir(sample)
+tasks.configureEach {
+
+    if (name.startsWith('merge') && name.endsWith('Assets')) {
+        dependsOn(name.contains('AndroidTest') ? sample : assets)
+    }
+}
+
+// A single optimized ARM64 decoder serves debug and release. Limit Ninja's
+// parallelism as the ggml translation units can be expensive on laptops.
+def nativeOut = layout.buildDirectory.dir('generated/native')
+def nativeBuild = tasks.register('buildDecoder') {
+    dependsOn prepare
+    inputs.dir 'src/main/cpp'
+    inputs.file 'whisper.gradle'
+    outputs.file nativeOut.map { it.file('arm64-v8a/liblingo.so') }
+    doLast {
+        def windows = System.getProperty('os.name').startsWith('Windows')
+        def suffix = windows ? '.exe' : ''
+        def sdk = android.sdkDirectory
+        def bin = new File(sdk, 'cmake/3.22.1/bin')
+        def cmake = new File(bin, "cmake$suffix")
+        def work = layout.buildDirectory.dir('decoder').get().asFile
+        def out = nativeOut.get().dir('arm64-v8a').asFile
+        exec {
+            commandLine cmake, '-S', file('src/main/cpp'), '-B', work, '-G', 'Ninja',
+                "-DCMAKE_MAKE_PROGRAM=$bin/ninja$suffix",
+                "-DCMAKE_TOOLCHAIN_FILE=$sdk/ndk/$android.ndkVersion/build/cmake/android.toolchain.cmake",
+                '-DANDROID_ABI=arm64-v8a', '-DANDROID_PLATFORM=android-29',
+                '-DANDROID_STL=c++_static', '-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON',
+                '-DCMAKE_BUILD_TYPE=Release', "-DCMAKE_LIBRARY_OUTPUT_DIRECTORY=$out"
+        }
+        exec { commandLine cmake, '--build', work, '--target', 'lingo', '--parallel', '2' }
+    }
+}
+android.sourceSets.main.jniLibs.srcDir(nativeOut)
+tasks.configureEach {
+    if (name.startsWith('merge') && name.endsWith('JniLibFolders')) dependsOn nativeBuild
+}
