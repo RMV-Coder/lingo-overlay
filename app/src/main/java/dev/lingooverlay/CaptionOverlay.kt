@@ -32,10 +32,16 @@ fun TextView.applyCaptionStyle() {
 class CaptionOverlay(private val context: Context) {
     private val manager = context.getSystemService(WindowManager::class.java)
     private val metrics get() = context.resources.displayMetrics
-    private val label = TextView(context).apply {
+    private val label = object : TextView(context) {
+        override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
+            super.onLayout(changed, left, top, right, bottom)
+            val content = getLayout() ?: return
+            scrollTo(0, (content.height + paddingTop + paddingBottom - height).coerceAtLeast(0))
+        }
+    }.apply {
         applyCaptionStyle()
         text = "Loading offline captions…"
-        maxLines = 4
+        maxHeight = 4 * lineHeight + paddingTop + paddingBottom
         maxWidth = (metrics.widthPixels * 0.92f).toInt()
         setOnTouchListener { _, event -> drag(event) }
     }
