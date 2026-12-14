@@ -6,7 +6,7 @@ Offline captions for Tagalog, English and mixed-language video on Android 10+ AR
 
 Allow about **65–85 MB installed** plus space for a downloaded installer if you keep it. The Android 11 debug build measured approximately 63.9 MB for the APK, including the 59.7 MB model, and about 64 MB for the installed package and initial private data. The model is read directly from the APK. Runtime RAM is separate from storage.
 
-One ARM64 phone took 3.28 seconds to decode a four-second English sample with a warm model. This is decoder time alone. Initial buffering, the player, language detection and sustained thermal load also affect delay. Results more than eight seconds past the end of their audio window are discarded.
+On one Android 11 ARM64 phone, a warm model decoded the same four-second English speech sample in **1.20 seconds with English selected** and **1.73 seconds in Auto**. The original full-context decoder took 3.28 seconds with English selected. The shorter context retains all four seconds of audio and reduces padding. These are single-run decoder timings. Initial buffering, the player, language detection and sustained thermal load also affect delay. Results more than eight seconds past the end of their audio window are discarded.
 
 ## Watch a video
 

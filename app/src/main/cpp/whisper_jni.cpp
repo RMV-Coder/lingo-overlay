@@ -41,6 +41,9 @@ Java_dev_lingooverlay_Whisper_decode(JNIEnv *env, jobject, jlong handle, jfloatA
     auto p = whisper_full_default_params(WHISPER_SAMPLING_GREEDY);
     p.n_threads = std::clamp(std::thread::hardware_concurrency(), 1u, 4u);
     p.language = hint == 1 ? "tl" : hint == 2 ? "en" : "auto";
+    // Whisper normally pads to 30 s. Keep all 4 s of speech plus 3.68 s of
+    // padding, leaving the full context available for longer inputs.
+    if (size <= 4 * WHISPER_SAMPLE_RATE) p.audio_ctx = 384;
     p.translate = false;
     p.no_context = true;
     p.no_timestamps = true;

@@ -21,6 +21,11 @@ class WhisperTest : InstrumentationTestCase() {
             val elapsed = (System.nanoTime() - start) / 1_000_000
             android.util.Log.i("LingoTest", "4s English sample processed in $elapsed ms")
             assertTrue("Expected Americans in first four seconds: $window", window.contains("American", true))
+            val autoStart = System.nanoTime()
+            val auto = engine.transcribe(samples.copyOfRange(0, 64000), "auto")
+            val autoMs = (System.nanoTime() - autoStart) / 1_000_000
+            android.util.Log.i("LingoTest", "4s Auto sample processed in $autoMs ms")
+            assertTrue("Auto lost the speech in the short clip: $auto", auto.contains("American", true))
         }
     }
 }
