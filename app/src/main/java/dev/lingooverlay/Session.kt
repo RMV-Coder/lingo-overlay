@@ -2,6 +2,15 @@ package dev.lingooverlay
 
 enum class Step { OVERLAY, AUDIO, NOTIFICATIONS, SHARE }
 
+// A stop interrupts polling but an in-flight native call may still be unwinding.
+object DecoderGate {
+    private val permit = java.util.concurrent.Semaphore(1, true)
+    fun runExclusive(block: () -> Unit) {
+        permit.acquire()
+        try { block() } finally { permit.release() }
+    }
+}
+
 fun nextStep(overlay: Boolean, audio: Boolean, askNotifications: Boolean) = when {
     !overlay -> Step.OVERLAY
     !audio -> Step.AUDIO

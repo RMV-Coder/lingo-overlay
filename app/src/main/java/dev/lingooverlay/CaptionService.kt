@@ -19,19 +19,25 @@ import java.util.concurrent.TimeUnit
 class CaptionService : Service() {
     private val main = Handler(Looper.getMainLooper())
     private val workers = Executors.newFixedThreadPool(2)
-    private val pipeline = CaptionPipeline()
+    private val pipeline = CaptionPipeline(SystemClock::elapsedRealtime)
     private var overlay: CaptionOverlay? = null
     private var projection: MediaProjection? = null
     @Volatile private var closed = false
     @Volatile private var lastSound = 0L
     private var lastCaption = 0L
     private var ready = false
+    private var displayed = 0
+    private var decodeMs = 0L
     private var showingHint = false
     private val callback = object : MediaProjection.Callback() {
         override fun onStop() = finishSession("Sharing ended")
     }
 
     override fun onBind(intent: Intent?) = null
+
+    override fun dump(fd: java.io.FileDescriptor, writer: java.io.PrintWriter, args: Array<out String>) {
+        writer.println("Decoder ready=$ready captions=$displayed lastDecodeMs=$decodeMs")
+    }
 
     @Suppress("DEPRECATION")
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -120,27 +126,44 @@ class CaptionService : Service() {
 
     private fun recognize(language: String, vocabulary: Vocabulary) {
         try {
-            Whisper(assets).use { engine ->
-                val captions = Captions()
-                main.post {
-                    if (!closed) {
-                        ready = true
-                        lastSound = SystemClock.elapsedRealtime()
-                        display("Listening for playback…")
-                        Session.update(true, "Listening to playback")
-                    }
-                }
-                while (!closed) {
-                    val window = pipeline.pending.poll(400, TimeUnit.MILLISECONDS) ?: continue
-                    val raw = engine.transcribe(window.samples, language)
-                    val text = captions.next(vocabulary.correct(raw), window.endSample)
-                    if (text.isNotBlank()) main.post { if (!closed) display(text) }
-                }
+            DecoderGate.runExclusive {
+                if (!closed) runDecoder(language, vocabulary)
             }
         } catch (_: Exception) {
             main.post { finishSession("Recognition stopped. Try starting again.") }
         } catch (_: LinkageError) {
             main.post { finishSession("This phone could not load the decoder.") }
+        }
+    }
+
+    private fun runDecoder(language: String, vocabulary: Vocabulary) {
+        Whisper(assets).use { engine ->
+            val captions = Captions()
+            main.post {
+                if (!closed) {
+                    ready = true
+                    lastSound = SystemClock.elapsedRealtime()
+                    display("Listening for playback…")
+                    Session.update(true, "Listening to playback")
+                }
+            }
+            while (!closed) {
+                val window = pipeline.pending.poll(400, TimeUnit.MILLISECONDS) ?: continue
+                if (closed || !window.fresh(SystemClock.elapsedRealtime())) continue
+                val started = SystemClock.elapsedRealtime()
+                val raw = engine.transcribe(window.samples, language)
+                val duration = SystemClock.elapsedRealtime() - started
+                val corrected = vocabulary.correct(raw)
+                main.post {
+                    if (closed || !window.fresh(SystemClock.elapsedRealtime())) return@post
+                    val text = captions.next(corrected, window.endSample, window.sharedAudio)
+                    decodeMs = duration
+                    if (text.isNotBlank()) {
+                        displayed++
+                        display(text)
+                    }
+                }
+            }
         }
     }
 
